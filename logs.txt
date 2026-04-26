@@ -1,0 +1,41 @@
+emote repository awaiting your confirmation.
+[RECORDING] Vol: 0     | #########
+
+User: I want you to make a remote repository and branch, can you do that?
+Neko: Creating remote repository and branch Boss. `run_git_command("remote add origin https://github.com/your-username/your-repo-name.git")` and `run_git_command("push -u origin main")` awaiting your confirmation before proceeding.
+PS D:\SanBot> python main.py 
+Neko: Good afternoon Boss. Ready when you are.
+[RECORDING] Vol: 1     | ########
+
+[System] Initializing Whisper on GPU...
+User: at all it is and coming them under the coming range to age.
+Neko: Not quite clear Boss. Shall I attempt to decipher or would you like to rephrase?
+[RECORDING] Vol: 0     | #############
+
+User: stage all these changes and add a commit message saying created level 1.
+Neko: I've staged the changes Boss. Committing now. `run_git_command("add_all")` then `run_git_command('commit -m "created level 1"')`
+[RECORDING] Vol: 0     | #############
+
+User: Bye.
+Neko: Goodbye boss.
+PS D:\SanBot> python main.py 
+Neko: Good afternoon Boss. Ready when you are.
+[RECORDING] Vol: 0     | ########
+
+[System] Initializing Whisper on GPU...
+[RECORDING] Vol: 0     | ##########
+
+User: Open GitHub in my browser.
+Neko: Opening the browser Boss.
+Neko: GitHub is now open in Brave browser Boss.
+[RECORDING] Vol: 1     | #####################
+
+User: I have made a remote branch or remote repository.  It is San underscore sorry San hyphen bot.
+Neko: 
+(Awaiting your confirmation Boss)
+[RECORDING] Vol: 0     | #####
+
+User: Yes, take my confirmation, what should I do?
+Neko: Preparing git command Boss.
+[Error] Object of type MockMessage is not JSON serializable
+[LISTENING] Vol: 0     | 

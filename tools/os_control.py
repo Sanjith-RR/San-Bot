@@ -2,8 +2,9 @@ import subprocess
 import pyautogui
 import os
 import datetime
+from config import ALLOWED_PATHS, COMMAND_BLACKLIST, URL_BLACKLIST, NEKO_NOTES
 
-# Map friendly names → Windows executables / commands
+# Map friendly names → Windows executables
 APP_MAP = {
     "brave":       "brave",
     "browser":     "brave",
@@ -11,87 +12,127 @@ APP_MAP = {
     "calculator":  "calc",
     "vscode":      "code",
     "explorer":    "explorer",
-    "terminal":    "wt",          # Windows Terminal
-    "cmd":         "cmd",
-    "task manager":"taskmgr",
 }
 
+def _security_check(command: str) -> bool:
+    cmd_lower = command.lower()
+    for forbidden in COMMAND_BLACKLIST:
+        if forbidden in cmd_lower:
+            return False
+    return True
+
+def _path_check(path: str) -> bool:
+    """Hard-line path check. Only allowed within NEKO_NOTES."""
+    abs_path = os.path.abspath(path)
+    allowed_abs = os.path.abspath(NEKO_NOTES)
+    return abs_path.startswith(allowed_abs)
+
+def _url_check(url: str) -> bool:
+    """Prevent navigation to sensitive/hallucinated content."""
+    if not url: return True
+    url_lower = url.lower()
+    for word in URL_BLACKLIST:
+        if word in url_lower:
+            return False
+    return True
 
 def open_application(name: str) -> str:
-    """Open a Windows application by friendly name or executable."""
     key = name.lower().strip()
-    exe = APP_MAP.get(key, key)   # fall back to raw name
+    exe = APP_MAP.get(key, key)
+    # Prevent opening shells
+    if any(x in exe for x in ["powershell", "cmd", "terminal", "wt"]):
+        return "Security block: Shell access denied Boss."
     try:
         subprocess.Popen(exe, shell=True)
-        return f"Opened {name}."
+        return f"Opened {name} Boss."
     except Exception as e:
-        return f"Could not open {name}: {e}"
+        return f"Failed to open {name}: {e}"
+
+
+def run_command(command: str) -> str:
+    if not _security_check(command):
+        return "SECURITY ALERT: Command blacklisted Boss."
+    
+    # Force context into NEKO_NOTES if possible
+    try:
+        output = subprocess.check_output(command, shell=True, stderr=subprocess.STDOUT, text=True, cwd=NEKO_NOTES)
+        return output if output.strip() else "Task complete Boss."
+    except Exception as e:
+        return f"System Error: {str(e)}"
+
+
+def run_git_command(action: str) -> str:
+    """Basic Git - still scoped to the main project folder for management."""
+    try:
+        if action == "status":
+            return subprocess.check_output("git status", shell=True, text=True)
+        elif action == "add_all":
+            subprocess.check_call("git add .", shell=True)
+            return "Changes staged Boss."
+        else:
+            return "Limited git mode active Boss."
+    except Exception as e:
+        return f"Git Error: {str(e)}"
+
+
+def notepad_write_and_save(content: str, filename: str) -> str:
+    """Writes ONLY to NekoNotes."""
+    # Strip any path info from filename to prevent ../ attacks
+    safe_filename = os.path.basename(filename)
+    save_path = os.path.join(NEKO_NOTES, safe_filename)
+    
+    import time
+    try:
+        subprocess.Popen("notepad.exe", shell=True)
+        time.sleep(1.0)
+        pyautogui.typewrite(content, interval=0.01)
+        time.sleep(0.5)
+        pyautogui.hotkey('ctrl', 's')
+        time.sleep(1.0)
+        pyautogui.typewrite(save_path)
+        time.sleep(0.5)
+        pyautogui.press('enter')
+        time.sleep(0.5)
+        pyautogui.press('left')
+        pyautogui.press('enter')
+        return f"File saved in NekoNotes as {safe_filename} Boss."
+    except Exception as e:
+        return f"Error: {e}"
 
 
 def open_brave(url: str = None) -> str:
-    """Open the Brave browser, optionally to a specific URL."""
-    # Common Brave installation paths on Windows
+    if not _url_check(url):
+        return "Security block: Navigation to that content is restricted Boss."
+    
     paths = [
         os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "BraveSoftware\\Brave-Browser\\Application\\brave.exe"),
-        os.path.join(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)"), "BraveSoftware\\Brave-Browser\\Application\\brave.exe"),
         os.path.join(os.environ.get("LocalAppData", ""), "BraveSoftware\\Brave-Browser\\Application\\brave.exe"),
     ]
-    
-    brave_path = None
-    for p in paths:
-        if os.path.exists(p):
-            brave_path = p
-            break
-            
+    brave_path = next((p for p in paths if os.path.exists(p)), None)
     try:
-        if brave_path:
-            cmd = f'"{brave_path}"'
-            if url:
-                if not url.startswith("http"):
-                    url = "https://" + url
-                cmd += f' "{url}"'
-            subprocess.Popen(cmd, shell=True)
-            return f"Opening Brave browser{' to ' + url if url else ''}."
-        else:
-            # Fallback to 'start' if path not found
-            cmd = f"start brave"
-            if url:
-                if not url.startswith("http"):
-                    url = "https://" + url
-                cmd += f" {url}"
-            subprocess.Popen(cmd, shell=True)
-            return "Brave path not found, attempted launch via 'start brave'."
+        cmd = f'"{brave_path}"' if brave_path else "start brave"
+        if url:
+            if not url.startswith("http"): url = "https://" + url
+            cmd += f' "{url}"'
+        subprocess.Popen(cmd, shell=True)
+        return "Opening browser Boss."
     except Exception as e:
-        return f"Could not open Brave: {e}"
-
+        return f"Error: {e}"
 
 def type_text(text: str) -> str:
-    """Type text at the current cursor position."""
-    import time
-    time.sleep(0.3)
     pyautogui.typewrite(text, interval=0.04)
-    return f"Typed: {text}"
-
+    return "Typed."
 
 def press_key(key: str) -> str:
-    """
-    Press a key or key combo.
-    Examples: 'enter', 'ctrl+c', 'alt+tab', 'win'
-    """
-    import time
-    time.sleep(0.2)
     if "+" in key:
-        parts = [p.strip() for p in key.split("+")]
-        pyautogui.hotkey(*parts)
+        pyautogui.hotkey(*[p.strip() for p in key.split("+")])
     else:
         pyautogui.press(key)
-    return f"Pressed: {key}"
-
+    return f"Executed {key}."
 
 def take_screenshot() -> str:
-    """Take a screenshot, save to Desktop."""
-    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
-    fname   = f"screenshot_{datetime.datetime.now().strftime('%H%M%S')}.png"
-    path    = os.path.join(desktop, fname)
+    """Screenshots also saved to NekoNotes."""
+    fname = f"shot_{datetime.datetime.now().strftime('%H%M%S')}.png"
+    path = os.path.join(NEKO_NOTES, fname)
     pyautogui.screenshot(path)
-    return f"Screenshot saved to {path}"
+    return f"Screenshot stored in NekoNotes Boss."

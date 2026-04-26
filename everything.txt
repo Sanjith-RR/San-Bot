@@ -1,0 +1,90 @@
+# NEKO: ARCHITECTURE & RECREATION GUIDE
+A "Friday-style" Digital Lifeform with High-Efficiency GPU Acceleration
+
+## 1. PROJECT OVERVIEW
+Neko is a local, voice-activated digital assistant designed for low latency, sophisticated wit, and full system control. It uses a "Daemon" architecture to stay loaded in RAM, leveraging an RTX GPU for near-instant speech-to-text (STT) and a high-tier LLM (Llama 3.3) for intelligence.
+
+---
+
+## 2. THE CORE STACK
+- **Brain (LLM):** Groq API (Llama-3.3-70B). Chosen for extreme inference speed.
+- **Ears (STT):** Faster-Whisper (OpenAI's Whisper optimized for CTranslate2).
+- **Voice (TTS):** Edge-TTS (Microsoft Azure's neural voices via the Edge browser API).
+- **Audio/Output:** Pygame (Mixer) for audio playback and PyAudio for microphone capture.
+- **OS Control:** PyAutoGUI (keystrokes) and Subprocess (CMD/Shell access).
+
+---
+
+## 3. FILE-BY-FILE BREAKDOWN
+
+### A. config.py (The Nervous System)
+Centralized configuration. It handles:
+- **Environment:** Loads API keys via `.env`.
+- **GPU Logic:** Detects CUDA availability and sets Whisper to `float16` for maximum speed.
+- **Audio Settings:** Defines sample rates, silence timeouts (1.5s), and volume thresholds (450).
+- **System Prompt:** Defines the "Friday" persona—cool, dry humor, British-inflected, and proactive.
+
+### B. brain.py (The Logic Engine)
+- **Think Loop:** Manages the conversation history (List of dicts).
+- **Tool Parsing:** Uses a Regex-based XML parser to detect `<function=...>` calls in the LLM's response.
+- **Feedback Loop:** If a tool is called, it executes the Python function, appends the result to history, and asks the LLM to provide a final response based on that data.
+- **Initialization:** Generates a context-aware greeting (Morning/Evening) on start.
+
+### C. listener.py (The Ears)
+- **Lazy Loading:** Doesn't load the massive Whisper model into GPU memory until the first time it's actually needed.
+- **Volume Metering:** Calculates RMS (Root Mean Square) of audio chunks to provide a live `[RECORDING] #######` visual.
+- **Ghost Filtering:** Explicitly ignores common Whisper "hallucinations" (like "You", "Thank you") that occur during silence to prevent false triggers.
+- **Dynamic Recording:** Stops immediately after 1.5 seconds of silence or reaches a 10-second limit.
+
+### D. speaker.py (The Voice)
+- **Edge-TTS Integration:** Converts text to high-quality neural speech.
+- **Non-Blocking Playback:** Uses `threading.Thread` to play audio. This is CRITICAL because it allows the main program to keep listening while Neko is talking.
+- **Interruption Flag:** Uses a global `_playback_active` flag. If a "STOP" command is heard, the thread kills the music playback instantly.
+
+### E. neko_daemon.py (The Heartbeat)
+The "Always-On" entry point. 
+- **Persistence:** Unlike a standard script that closes, the Daemon stays in RAM.
+- **Concurrency:** Uses threads to ensure speech and listening don't block each other.
+- **Efficiency:** Pre-warms the Whisper model in a background thread during the startup greeting.
+
+---
+
+## 4. SYSTEM TOOLS (Full Resources)
+Located in the `tools/` directory, Neko can:
+1. **run_command:** Full access to CMD/PowerShell. Can run scripts, check files, or manage the system.
+2. **web_search:** Searches DuckDuckGo, extracts text snippets, and returns them to the Brain for summarization.
+3. **open_brave:** For visual tasks (YouTube, specific websites).
+4. **os_control:** Screenshots, typing text, and pressing hotkeys (Alt+Tab, etc.).
+
+---
+
+## 5. DATA FLOW (The Cycle)
+1. **Capture:** `listener.py` waits for volume > THRESHOLD.
+2. **Transcribe:** Audio is processed by GPU (Whisper + CUDA).
+3. **Think:** Text is sent to Groq. LLM decides if it needs a tool.
+4. **Act:** If `<function>` is found, `brain.py` runs the tool (e.g., searches news).
+5. **Synthesize:** Brain sends tool results back to LLM for a final witty summary.
+6. **Speak:** `speaker.py` generates audio and plays it via Pygame thread.
+
+---
+
+## 6. HOW TO RECREATE THIS SETUP
+
+### Step 1: Requirements
+- **Hardware:** NVIDIA GPU (RTX 30/40 series recommended) for CUDA.
+- **Software:** Python 3.10+, FFmpeg (for audio processing).
+
+### Step 2: Installation
+```bash
+pip install python-dotenv groq faster-whisper edge-tts pygame pyautogui pyaudio numpy torch
+```
+
+### Step 3: Environment (.env)
+```env
+GROQ_API=your_groq_api_key_here
+```
+
+### Step 4: Optimization Tips
+- **Compute Type:** Always use `float16` on modern NVIDIA GPUs.
+- **Silence Detection:** Use a rolling buffer for the microphone to ensure you catch the *start* of the sentence.
+- **Lazy Loading:** Don't load models in global scope; load them inside functions or singletons to keep the "Main Menu" fast.

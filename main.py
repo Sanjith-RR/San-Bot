@@ -1,27 +1,18 @@
-"""
-Neko — Phase 1 Local Agentic AI
-──────────────────────────────────
-Wake word  : "Neko"
-STT        : faster-whisper (local)
-LLM        : Groq (llama-3.3-70b)
-Tools      : OS control, web search, system info
-TTS        : edge-tts (Microsoft Neural voices, free)
-
-Run:  python main.py
-      python main.py --text     ← text mode (no mic, great for testing)
-"""
-
 import sys
 import time
-from brain   import think, reset_history
-from speaker import speak
+import threading
+from brain   import think, reset_history, initialize
+from speaker import speak, stop_speech, is_speaking
 
 TEXT_MODE = "--text" in sys.argv
 
 
 def text_loop():
-    """Simple text-input loop for testing without a mic."""
-    print("\n[Neko TEXT MODE] Type your command. 'quit' to exit. 'reset' to clear history.\n")
+    """Simple text-input loop."""
+    greeting = initialize()
+    speak(greeting)
+
+    print("\n[Neko TEXT MODE] Type your command. 'quit' to exit.\n")
     while True:
         try:
             cmd = input("You: ").strip()
@@ -31,55 +22,55 @@ def text_loop():
         if not cmd:
             continue
         if cmd.lower() == "quit":
-            speak("Goodbye.")
+            stop_speech()
+            speak("Goodbye boss.")
             break
-        if cmd.lower() == "reset":
-            reset_history()
-            print("[History cleared]")
-            continue
+        
         response = think(cmd)
         speak(response)
 
 
 def voice_loop():
-    """Full voice loop — wake word → command → respond."""
-    from listener import listen_for_wake_word, capture_command
+    """Voice loop with immediate start and interruption support."""
+    from listener import capture_command
 
-    speak("Neko online. Say 'Neko' to activate me.")
+    # Custom startup
+    greeting = initialize()
+    # Speak without blocking so we can start listening immediately
+    threading.Thread(target=speak, args=(greeting,), daemon=True).start()
 
     while True:
         try:
-            # Block until wake word heard
-            listen_for_wake_word()
-
-            speak("Yes?")
+            # We are always listening. capture_command has the volume meter.
             command = capture_command()
 
             if not command.strip():
-                speak("I didn't catch that. Try again.")
+                continue
+
+            # If the user says STOP, we immediately kill any speech
+            if "stop" in command.lower().split():
+                stop_speech()
+                # We don't speak here to avoid starting a new speech cycle
+                print(">>> System Interrupted")
                 continue
 
             # Special commands
             if any(x in command.lower() for x in ["goodbye", "shut down", "exit", "bye"]):
-                speak("Going offline. Call me when you need me.")
+                stop_speech()
+                speak("Goodbye boss.")
                 break
-
-            if "reset" in command.lower() and "history" in command.lower():
-                reset_history()
-                speak("Conversation history cleared.")
-                continue
 
             # Normal LLM + tool flow
             response = think(command)
-            speak(response)
+            
+            # Start speech in a thread so we can listen for "STOP" while she talks
+            threading.Thread(target=speak, args=(response,), daemon=True).start()
 
         except KeyboardInterrupt:
-            print("\n[Interrupted]")
-            speak("Goodbye.")
+            stop_speech()
             break
         except Exception as e:
             print(f"[Error] {e}")
-            speak("Something went wrong. I'm still listening.")
             time.sleep(1)
 
 

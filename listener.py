@@ -4,110 +4,104 @@ import tempfile
 import os
 import numpy as np
 from faster_whisper import WhisperModel
-from config import WHISPER_MODEL, WHISPER_DEVICE, SAMPLE_RATE, RECORD_SECONDS, WAKE_WORD
+from config import WHISPER_MODEL, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE, SAMPLE_RATE, RECORD_SECONDS, WAKE_WORD, THRESHOLD, SILENCE_SECONDS
 
-# Load Whisper once at startup
-print(f"[STT] Loading Whisper model '{WHISPER_MODEL}'...")
-_whisper = WhisperModel(WHISPER_MODEL, device=WHISPER_DEVICE, compute_type="int8")
-print("[STT] Whisper ready.")
+# Global model holder for singleton pattern
+_whisper_instance = None
+
+def get_whisper():
+    """Lazy-load Whisper only when needed."""
+    global _whisper_instance
+    if _whisper_instance is None:
+        print("[System] Initializing Whisper on GPU...")
+        _whisper_instance = WhisperModel(WHISPER_MODEL, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE)
+    return _whisper_instance
 
 CHUNK     = 1024
 FORMAT    = pyaudio.paInt16
 CHANNELS  = 1
 
+def _transcribe(wav_path: str) -> str:
+    """Run Whisper on a wav file, return transcript string."""
+    model = get_whisper()
+    try:
+        segments, _ = model.transcribe(wav_path, beam_size=5, language="en")
+        text = " ".join(s.text for s in segments).strip()
+        return text
+    except Exception:
+        return ""
+    finally:
+        if os.path.exists(wav_path):
+            os.unlink(wav_path)
 
-def _record_audio(seconds: float) -> str:
-    """Record `seconds` of audio, return path to a temp .wav file."""
+def capture_command() -> str:
+    """Records user command with a live volume meter."""
     pa = pyaudio.PyAudio()
     stream = pa.open(
-        format=FORMAT,
-        channels=CHANNELS,
-        rate=SAMPLE_RATE,
-        input=True,
-        frames_per_buffer=CHUNK,
+        format=FORMAT, 
+        channels=CHANNELS, 
+        rate=SAMPLE_RATE, 
+        input=True, 
+        frames_per_buffer=CHUNK
     )
+    
     frames = []
-    for _ in range(int(SAMPLE_RATE / CHUNK * seconds)):
-        frames.append(stream.read(CHUNK, exception_on_overflow=False))
+    started = False
+    silent_chunks = 0
+    max_chunks = int(SAMPLE_RATE / CHUNK * RECORD_SECONDS)
+    
+    while len(frames) < max_chunks:
+        try:
+            data = stream.read(CHUNK, exception_on_overflow=False)
+            audio_data = np.frombuffer(data, dtype=np.int16).astype(np.float32)
+            rms = np.sqrt(np.mean(audio_data**2))
+            
+            meter = "#" * int(rms / 100)
+            status = "RECORDING" if started else "LISTENING"
+            print(f"[{status}] Vol: {int(rms):<5} | {meter[:30]}", end="\r")
+
+            if not started:
+                if rms > THRESHOLD:
+                    started = True
+                    frames.append(data)
+            else:
+                frames.append(data)
+                if rms < THRESHOLD:
+                    silent_chunks += 1
+                else:
+                    silent_chunks = 0
+                
+                if silent_chunks > (SAMPLE_RATE / CHUNK * SILENCE_SECONDS):
+                    break
+        except KeyboardInterrupt:
+            break
+            
+    print("\n") 
     stream.stop_stream()
     stream.close()
     pa.terminate()
+    
+    if not frames: return ""
 
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    tmp.close()
     with wave.open(tmp.name, "wb") as wf:
         wf.setnchannels(CHANNELS)
         wf.setsampwidth(pa.get_sample_size(FORMAT))
         wf.setframerate(SAMPLE_RATE)
         wf.writeframes(b"".join(frames))
-    return tmp.name
+        
+    command = _transcribe(tmp.name)
+    
+    # Filter common Whisper hallucinations in silence
+    ghost_words = ["you", "thank you", "up", "the", "a", "i", "bye", "you."]
+    if command.strip().lower() in ghost_words and len(frames) < (SAMPLE_RATE / CHUNK * 1.5):
+        return ""
 
-
-def _transcribe(wav_path: str) -> str:
-    """Run Whisper on a wav file, return transcript string."""
-    segments, _ = _whisper.transcribe(wav_path, beam_size=5, language="en")
-    text = " ".join(s.text for s in segments).strip()
-    os.unlink(wav_path)
-    return text
-
-
-def _audio_energy(wav_path: str) -> float:
-    """Return RMS energy of audio — used to filter silence."""
-    import wave as wv
-    with wv.open(wav_path, "rb") as wf:
-        raw = wf.readframes(wf.getnframes())
-    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
-    return float(np.sqrt(np.mean(samples**2)))
-
+    if command.strip():
+        print(f"User: {command}")
+    return command
 
 def listen_for_wake_word() -> bool:
-    """
-    Continuously listen in short 2-second chunks.
-    Returns True when wake word is detected.
-    Simple energy + keyword approach — no external SDK needed.
-    """
-    print(f"[Listener] Waiting for wake word: '{WAKE_WORD}'...")
-    pa = pyaudio.PyAudio()
-    stream = pa.open(
-        format=FORMAT,
-        channels=CHANNELS,
-        rate=SAMPLE_RATE,
-        input=True,
-        frames_per_buffer=CHUNK,
-    )
-
-    while True:
-        # Collect 2 seconds of audio
-        frames = [stream.read(CHUNK, exception_on_overflow=False)
-                  for _ in range(int(SAMPLE_RATE / CHUNK * 2))]
-
-        # Quick energy check — skip silence
-        samples = np.frombuffer(b"".join(frames), dtype=np.int16).astype(np.float32)
-        rms = float(np.sqrt(np.mean(samples**2)))
-        if rms < 200:
-            continue
-
-        # Write to temp file and transcribe
-        tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-        with wave.open(tmp.name, "wb") as wf:
-            wf.setnchannels(CHANNELS)
-            wf.setsampwidth(pa.get_sample_size(FORMAT))
-            wf.setframerate(SAMPLE_RATE)
-            wf.writeframes(b"".join(frames))
-
-        text = _transcribe(tmp.name).lower()
-        print(f"[Listener] Heard: '{text}'")
-
-        if WAKE_WORD.lower() in text:
-            stream.stop_stream()
-            stream.close()
-            pa.terminate()
-            return True
-
-
-def capture_command() -> str:
-    """After wake word — record and transcribe the user's actual command."""
-    print(f"[Listener] 🎙 Listening for command ({RECORD_SECONDS}s)...")
-    wav = _record_audio(RECORD_SECONDS)
-    command = _transcribe(wav)
-    print(f"[Listener] Command: '{command}'")
-    return command
+    cmd = capture_command()
+    return WAKE_WORD.lower() in cmd.lower()
