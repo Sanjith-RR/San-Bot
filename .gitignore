@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+logs.txt
+NekoNotes/
+*.mp3
+*.wav
+*.png
