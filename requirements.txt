@@ -1,0 +1,9 @@
+python-dotenv
+groq
+faster-whisper
+edge-tts
+pygame
+pyautogui
+pyaudio
+numpy
+torch
